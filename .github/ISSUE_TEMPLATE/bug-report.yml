@@ -1,0 +1,27 @@
+name: Bug report / 问题反馈
+description: Report a switching, quota, or startup issue / 反馈切换、配额或启动问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before posting, redact emails, account IDs, and local paths. Keep passwords, tokens, auth.json files, backups, and chats private.
+        提交前请打码邮箱、账号标识和本地路径。请勿上传密码、令牌、auth.json、凭据备份或会话内容。
+  - type: input
+    id: version
+    attributes:
+      label: Windows and Codex versions / Windows 与 Codex 版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / 预期与实际表现
+      description: Include any visible error, with personal details removed. / 可附脱敏后的报错。
+    validations:
+      required: true

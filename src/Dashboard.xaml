@@ -1,0 +1,253 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="#101317" UseLayoutRounding="True"
+      TextOptions.TextFormattingMode="Display">
+    <Grid.Resources>
+        <SolidColorBrush x:Key="Surface" Color="#191E24"/>
+        <SolidColorBrush x:Key="Divider" Color="#2D3540"/>
+        <SolidColorBrush x:Key="Text" Color="#EFF2F6"/>
+        <SolidColorBrush x:Key="Muted" Color="#A2ADBC"/>
+        <SolidColorBrush x:Key="Accent" Color="#C9F174"/>
+        <SolidColorBrush x:Key="Ink" Color="#19220F"/>
+
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="MutedText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+        </Style>
+        <Style x:Key="TableHeading" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="13,0,6,0"/>
+        </Style>
+        <Style x:Key="Cell" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Margin" Value="13,0,6,0"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="#202630"/>
+            <Setter Property="BorderBrush" Value="#38424F"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="13,9"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}" CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Opacity" Value=".83"/>
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#8B9AAF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Opacity" Value=".68"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Opacity" Value=".43"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource Accent}"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" Background="#191E24" BorderBrush="#272E37" BorderThickness="0,0,0,1">
+                            <Grid>
+                                <ContentPresenter/>
+                                <Border x:Name="Marker" Width="3" HorizontalAlignment="Left" Background="Transparent"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#222B35"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#252F28"/>
+                                <Setter TargetName="Marker" Property="Background" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ProgressBar">
+            <Setter Property="Height" Value="4"/>
+            <Setter Property="Background" Value="#424B54"/>
+            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid>
+                            <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="2"/>
+                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left" CornerRadius="2"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding QuotaPercent}" Value="-1"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Grid.Resources>
+
+    <Grid Margin="27,21,27,19">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel LastChildFill="True" Margin="0,0,0,19">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="RefreshButton" Content="刷新全部配额" Margin="0,0,9,0"/>
+                <Button x:Name="AddButton" Content="添加账号"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Image x:Name="ProductLogo" Width="44" Height="44" Margin="0,0,14,0"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="ProductTitle" FontSize="26" FontWeight="SemiBold"/>
+                    <TextBlock Text="切换账号，继续原来的本地会话" Style="{StaticResource MutedText}" FontSize="12" Margin="1,2,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </DockPanel>
+
+        <Border Grid.Row="1" Background="#151A20" BorderBrush="{StaticResource Divider}" BorderThickness="1"
+                CornerRadius="10" Padding="13,7" Margin="0,0,0,17">
+            <DockPanel>
+                <Button x:Name="WorkspaceButton" DockPanel.Dock="Right" Content="更改目录" MinHeight="30" Padding="10,4" Margin="11,0,0,0"/>
+                <TextBlock DockPanel.Dock="Left" Text="共享项目目录" Style="{StaticResource MutedText}" Margin="0,0,13,0" FontSize="12"/>
+                <TextBlock x:Name="WorkspaceText" TextTrimming="CharacterEllipsis" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"/>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="253"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Divider}" BorderThickness="1" CornerRadius="13">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="55"/><RowDefinition Height="36"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <DockPanel Margin="16,0">
+                        <TextBlock x:Name="AccountCount" DockPanel.Dock="Right" Style="{StaticResource MutedText}" FontSize="12"/>
+                        <TextBlock Text="账号与配额" FontSize="16" FontWeight="SemiBold"/>
+                    </DockPanel>
+                    <Grid Grid.Row="1" Background="#212832">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.25*"/><ColumnDefinition Width=".73*"/><ColumnDefinition Width="1.37*"/>
+                            <ColumnDefinition Width="1*"/><ColumnDefinition Width=".91*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="账号备注" Style="{StaticResource TableHeading}"/>
+                        <TextBlock Grid.Column="1" Text="状态／订阅" Style="{StaticResource TableHeading}"/>
+                        <TextBlock Grid.Column="2" Text="重置时间" Style="{StaticResource TableHeading}"/>
+                        <TextBlock Grid.Column="3" Text="可用配额" Style="{StaticResource TableHeading}"/>
+                        <TextBlock Grid.Column="4" Text="订阅有效至" Style="{StaticResource TableHeading}"/>
+                    </Grid>
+                    <ListBox x:Name="Accounts" Grid.Row="2" Margin="0,0,0,8" Background="Transparent" BorderThickness="0"
+                             AutomationProperties.Name="账号与配额" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="60">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.25*"/><ColumnDefinition Width=".73*"/><ColumnDefinition Width="1.37*"/>
+                                        <ColumnDefinition Width="1*"/><ColumnDefinition Width=".91*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="13,0,6,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{StaticResource Text}"
+                                                   TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                                        <TextBlock Text="当前账号" Foreground="{StaticResource Accent}" FontSize="11" Margin="0,2,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding Plan}" Style="{StaticResource Cell}" ToolTip="{Binding Plan}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding ResetLabel}" Style="{StaticResource Cell}" ToolTip="{Binding Reset}"
+                                               FontSize="12" TextWrapping="Wrap" MaxHeight="36"/>
+                                    <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="13,0,11,0">
+                                        <TextBlock Text="{Binding QuotaLabel}" ToolTip="{Binding Quota}" Foreground="{StaticResource Text}"
+                                                   TextWrapping="Wrap" MaxHeight="33" FontSize="12"/>
+                                        <ProgressBar Value="{Binding QuotaPercent}" Margin="0,5,0,0" ToolTip="剩余最少的配额周期"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="4" Text="{Binding Subscription}" Style="{StaticResource Cell}" ToolTip="{Binding Subscription}"
+                                               FontSize="12"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Divider}" BorderThickness="1"
+                    CornerRadius="13" Padding="16">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="所选账号" Style="{StaticResource MutedText}" FontSize="12"/>
+                        <TextBlock x:Name="SelectedName" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,4" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="SelectedIdentity" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" FontSize="12"/>
+                        <Border Height="1" Background="{StaticResource Divider}" Margin="0,15,0,13"/>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="订阅有效至" Style="{StaticResource MutedText}" FontSize="12"/>
+                            <TextBlock x:Name="SelectedSubscription" Margin="0,4,0,10" TextWrapping="Wrap"/>
+                            <TextBlock Text="配额明细" Style="{StaticResource MutedText}" FontSize="12"/>
+                            <TextBlock x:Name="SelectedQuota" Margin="0,5,3,7" TextWrapping="Wrap" LineHeight="20"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="2">
+                        <Button x:Name="SwitchButton" Content="切换并重开 Codex" Style="{StaticResource Primary}" Margin="0,10,0,7"/>
+                        <UniformGrid Columns="2">
+                            <Button x:Name="TaskButton" Content="下发任务" Margin="0,0,4,0"/>
+                            <Button x:Name="RenameButton" Content="修改备注" Margin="4,0,0,0"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="3" Margin="0,7,0,0">
+                            <Button x:Name="MoveUpButton" Content="上移" Padding="6,6" MinHeight="32" Margin="0,0,4,0"/>
+                            <Button x:Name="MoveDownButton" Content="下移" Padding="6,6" MinHeight="32" Margin="2,0"/>
+                            <Button x:Name="RemoveButton" Content="移除账号" Foreground="#F3A9A7" ToolTipService.ShowOnDisabled="True"
+                                    Padding="6,6" MinHeight="32" Margin="4,0,0,0"/>
+                        </UniformGrid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <DockPanel Grid.Row="3" Margin="1,11,0,0">
+            <Button x:Name="BillingButton" DockPanel.Dock="Right" Content="账单帮助" MinHeight="27" Padding="9,4"
+                    Margin="10,0,0,0" FontSize="11"/>
+            <TextBlock x:Name="StatusText" Style="{StaticResource MutedText}" TextWrapping="Wrap" FontSize="12"/>
+        </DockPanel>
+    </Grid>
+</Grid>
