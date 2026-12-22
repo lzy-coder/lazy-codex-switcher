@@ -18,7 +18,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using WinForms = System.Windows.Forms;
 
-internal sealed class AccountWindow : Window
+internal sealed partial class AccountWindow : Window
 {
     private readonly FrameworkElement surface;
     private readonly ListBox accounts;
@@ -30,6 +30,8 @@ internal sealed class AccountWindow : Window
     private readonly Button moveUpButton;
     private readonly Button moveDownButton;
     private readonly Button removeButton;
+    private readonly Button reloginButton;
+    private readonly Button protectButton;
     private readonly TextBlock workspaceText;
     private readonly TextBlock statusText;
     private readonly ObservableCollection<AccountRow> rows = new ObservableCollection<AccountRow>();
@@ -40,16 +42,28 @@ internal sealed class AccountWindow : Window
     private string workspace;
     private bool launching;
     private bool refreshing;
+    private CancellationTokenSource loginAttempt;
+    private bool exitAfterRefresh;
+    private int loadingCatalogs;
 
     internal AccountWindow() : this(AccountProfile.Load().ToArray(), SharedWorkspace.Load(), NativeAccountSwitch.ActiveProfileId())
     {
+        monitor = QuotaSettings.Load();
+        foreach (var row in rows)
+            row.SetThreshold(monitor.Threshold);
+        Loaded += async (sender, args) =>
+        {
+            ScheduleRefresh();
+            if (monitor.Minutes > 0)
+                await RefreshUsage(automatic: true);
+        };
     }
 
     internal AccountWindow(AccountProfile[] profiles, string project, string activeProfileId)
     {
         Title = Program.DisplayName;
         Width = 1080;
-        Height = 666;
+        Height = 685;
         MinWidth = 900;
         MinHeight = 530;
         FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
@@ -81,6 +95,8 @@ internal sealed class AccountWindow : Window
         moveUpButton = Find<Button>("MoveUpButton");
         moveDownButton = Find<Button>("MoveDownButton");
         removeButton = Find<Button>("RemoveButton");
+        reloginButton = Find<Button>("ReloginButton");
+        protectButton = Find<Button>("ProtectButton");
         workspaceText = Find<TextBlock>("WorkspaceText");
         statusText = Find<TextBlock>("StatusText");
 
@@ -114,17 +130,23 @@ internal sealed class AccountWindow : Window
         switchButton.Click += async (sender, args) => await OpenSelected();
         refreshButton.Click += async (sender, args) => await RefreshUsage();
         addButton.Click += async (sender, args) => await AddAndOpen();
-        taskButton.Click += (sender, args) => ComposeTask();
+        taskButton.Click += async (sender, args) => await ComposeTask();
         renameButton.Click += (sender, args) => RenameSelected();
         moveUpButton.Click += (sender, args) => MoveSelected(-1);
         moveDownButton.Click += (sender, args) => MoveSelected(1);
         removeButton.Click += (sender, args) => RemoveSelected();
+        reloginButton.Click += async (sender, args) => await ReloginSelected();
+        protectButton.Click += async (sender, args) => await ProtectLogins();
+        Find<Button>("SettingsButton").Click += (sender, args) => EditQuotaSettings();
+        refreshTimer.Tick += async (sender, args) => await RefreshUsage(automatic: true);
         Find<Button>("WorkspaceButton").Click += (sender, args) => PickWorkspace();
         Find<Button>("BillingButton").Click += (sender, args) => OpenBillingHelp();
         var trayMenu = new WinForms.ContextMenuStrip();
-        trayMenu.Items.Add("打开切换器", null, (sender, args) => RestoreWindow());
-        trayMenu.Items.Add(new WinForms.ToolStripSeparator());
-        trayMenu.Items.Add("退出切换器", null, (sender, args) => Close());
+        trayMenu.Opening += (sender, args) =>
+        {
+            PopulateTray(trayMenu);
+            args.Cancel = false;
+        };
         trayIcon = new WinForms.NotifyIcon
         {
             Icon = Program.AppIcon,
@@ -136,6 +158,7 @@ internal sealed class AccountWindow : Window
             if (args.Button == WinForms.MouseButtons.Left)
                 RestoreWindow();
         };
+        trayIcon.BalloonTipClicked += (sender, args) => RestoreWindow();
         StateChanged += (sender, args) =>
         {
             if (WindowState != WindowState.Minimized)
@@ -149,6 +172,7 @@ internal sealed class AccountWindow : Window
         Closed += (sender, args) =>
         {
             closed = true;
+            refreshTimer.Stop();
             trayIcon.Dispose();
             trayMenu.Dispose();
         };
@@ -157,12 +181,20 @@ internal sealed class AccountWindow : Window
             if (launching)
             {
                 args.Cancel = true;
-                statusText.Text = "账号切换尚未结束，请稍候。";
+                statusText.Text = "账号操作尚未结束，请稍候。";
             }
             else if (taskWindows.Count > 0)
             {
                 args.Cancel = true;
                 statusText.Text = "请先关闭任务窗口，再退出切换器。";
+            }
+            else if (refreshing || loadingCatalogs > 0)
+            {
+                args.Cancel = true;
+                exitAfterRefresh = true;
+                refreshTimer.Stop();
+                UpdateButtons();
+                statusText.Text = "正在结束账号查询，完成后自动退出。";
             }
             if (args.Cancel && trayIcon.Visible)
                 Dispatcher.BeginInvoke(new Action(RestoreWindow));
@@ -233,7 +265,7 @@ internal sealed class AccountWindow : Window
         switchButton.IsEnabled = hasSelection && !launching && !refreshing;
         addButton.IsEnabled = !launching && !refreshing;
         refreshButton.IsEnabled = !launching && !refreshing;
-        taskButton.IsEnabled = hasSelection && !launching;
+        taskButton.IsEnabled = hasSelection && !launching && !exitAfterRefresh;
         renameButton.IsEnabled = hasSelection && !launching;
         int index = accounts.SelectedIndex;
         bool canEditList = hasSelection && !launching && !refreshing;
@@ -242,6 +274,9 @@ internal sealed class AccountWindow : Window
         string removalBlock = hasSelection ? RemovalBlock(row) : null;
         removeButton.IsEnabled = canEditList && removalBlock == null;
         removeButton.ToolTip = removalBlock;
+        reloginButton.IsEnabled = loginAttempt != null || (canEditList && removalBlock == null);
+        reloginButton.Content = loginAttempt == null ? "重新登录" : "取消登录";
+        protectButton.IsEnabled = !launching && !refreshing && rows.Count > 0;
     }
 
     private string RemovalBlock(AccountRow row)
@@ -251,15 +286,17 @@ internal sealed class AccountWindow : Window
         return null;
     }
 
-    internal async Task RefreshUsage(Func<AccountProfile, Task<AccountUsage>> read = null)
+    internal async Task RefreshUsage(Func<AccountProfile, Task<AccountUsage>> read = null, bool automatic = false)
     {
-        if (refreshing || launching)
+        if (closed || refreshing || launching || exitAfterRefresh || rows.Count == 0 ||
+            (automatic && OwnerHandle != IntPtr.Zero && !IsWindowEnabled(OwnerHandle)))
             return;
 
         refreshing = true;
         UpdateButtons();
         refreshButton.Content = "正在刷新…";
         statusText.Text = "正在读取各账号的配额…";
+        bool readFromCli = read == null;
         read = read ?? (profile => Task.Run(() => CodexClient.ReadUsage(profile)));
         try
         {
@@ -277,23 +314,112 @@ internal sealed class AccountWindow : Window
                     finally { slots.Release(); }
                 }));
             }
+            if (closed)
+                return;
+            if (readFromCli)
+                UpdateActiveProfile();
             foreach (var group in rows.Where(row => !string.IsNullOrEmpty(row.Usage.Identity)).GroupBy(row => row.Usage.Identity))
                 if (group.Count() > 1)
                     foreach (AccountRow row in group)
                         row.MarkDuplicate();
-            statusText.Text = "配额刷新完成 · " + DateTime.Now.ToString("HH:mm");
+            lastRefresh = DateTime.Now;
+            ReportQuota();
         }
         catch (Exception error)
         {
             statusText.Text = "配额刷新失败，可以重试。";
-            ShowError(error);
+            if (!automatic && !closed)
+                ShowError(error);
         }
         finally
         {
             refreshButton.Content = "刷新全部配额";
             refreshing = false;
             UpdateButtons();
+            if (exitAfterRefresh && loadingCatalogs == 0)
+                Close();
         }
+    }
+
+    private async Task ProtectLogins()
+    {
+        if (launching || refreshing)
+            return;
+        if (MessageBox.Show(this, "使用当前 Windows 用户加密切换器中的备用登录？\n\n先退出独立登录窗口。查询和任务期间，Codex 需要临时使用登录文件，结束后切换器会重新加密。旧版切换器无法读取加密文件。",
+            "加密备用登录", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        launching = true;
+        UpdateButtons();
+        try
+        {
+            int count = await Task.Run(() => NativeAccountSwitch.ProtectSavedLogins());
+            statusText.Text = count == 0 ? "没有待加密的备用登录。" : "已加密 " + count + " 份备用登录。";
+        }
+        catch (Exception error) { ShowError(error); }
+        finally
+        {
+            launching = false;
+            UpdateButtons();
+        }
+    }
+
+    private async Task ReloginSelected()
+    {
+        if (loginAttempt != null)
+        {
+            loginAttempt.Cancel();
+            statusText.Text = "正在取消登录…";
+            return;
+        }
+        var row = SelectedRow;
+        if (row == null || launching || refreshing || RemovalBlock(row) != null)
+            return;
+        if (MessageBox.Show(this, "使用浏览器重新登录「" + row.Name + "」？请使用原账号和工作区。\n\n更新当前账号登录时，Codex 将短暂重开，请先保存工作。",
+            "重新登录", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            return;
+        string staging = Path.Combine(SharedWorkspace.SettingsDirectory, "login-staging", Guid.NewGuid().ToString("N"));
+        bool complete = false;
+        launching = true;
+        accounts.IsEnabled = false;
+        statusText.Text = "请在浏览器中登录「" + row.Name + "」…";
+        try
+        {
+            Directory.CreateDirectory(staging);
+            using (var attempt = new CancellationTokenSource())
+            {
+                loginAttempt = attempt;
+                UpdateButtons();
+                await Task.Run(() => CodexClient.BrowserLogin(row.Profile, staging, attempt.Token));
+                attempt.Token.ThrowIfCancellationRequested();
+                loginAttempt = null;
+                UpdateButtons();
+            }
+            var progress = new Progress<string>(message => statusText.Text = message);
+            await Task.Run(() => NativeAccountSwitch.CompleteRelogin(row.Profile, staging, progress, ConfirmEnding));
+            complete = true;
+            statusText.Text = "已更新「" + row.Name + "」的登录。";
+        }
+        catch (OperationCanceledException) { statusText.Text = "已取消重新登录。"; }
+        catch (Exception error)
+        {
+            statusText.Text = "未能完成重新登录。";
+            ShowError(error);
+        }
+        finally
+        {
+            loginAttempt = null;
+            accounts.IsEnabled = true;
+            launching = false;
+            UpdateButtons();
+            try
+            {
+                if (Directory.Exists(staging))
+                    Directory.Delete(staging, true);
+            }
+            catch (Exception) { ShowError(new IOException("临时登录目录未能清理，请检查 " + staging)); }
+        }
+        if (complete)
+            await RefreshUsage();
     }
 
     private async Task AddAndOpen()
@@ -305,6 +431,7 @@ internal sealed class AccountWindow : Window
         try
         {
             var row = new AccountRow(AccountProfile.Add(name));
+            row.SetThreshold(monitor.Threshold);
             rows.Add(row);
             accounts.SelectedItem = row;
             accounts.ScrollIntoView(row);
@@ -366,6 +493,7 @@ internal sealed class AccountWindow : Window
         try
         {
             NativeAccountSwitch.Forget(row.Profile);
+            alerted.Remove(row.Profile.Id);
             int index = rows.IndexOf(row);
             rows.RemoveAt(index);
             string activeId = NativeAccountSwitch.ActiveProfileId();
@@ -422,7 +550,7 @@ internal sealed class AccountWindow : Window
         catch (Exception error) { ShowError(error); }
     }
 
-    private void ComposeTask()
+    private async Task ComposeTask()
     {
         AccountRow row = SelectedRow;
         if (row == null || (!Directory.Exists(workspace) && !PickWorkspace()))
@@ -432,17 +560,29 @@ internal sealed class AccountWindow : Window
         var owner = new DialogOwner(OwnerHandle);
         using (var dialog = new TaskDialog(row.Profile, identity, workspace))
         {
-            if (dialog.ShowDialog(owner) != WinForms.DialogResult.OK)
-                return;
-            var output = new TaskWindow(row.Profile, dialog.Project, dialog.Prompt, identity, dialog.Options);
-            output.FormClosed += (sender, args) =>
+            if (dialog.ShowDialog(owner) == WinForms.DialogResult.OK)
             {
-                taskWindows.Remove(output);
+                var output = new TaskWindow(row.Profile, dialog.Project, dialog.Prompt, identity, dialog.Options);
+                output.FormClosed += (sender, args) =>
+                {
+                    taskWindows.Remove(output);
+                    UpdateButtons();
+                };
+                taskWindows.Add(output);
+                output.Show(owner);
                 UpdateButtons();
-            };
-            output.Show(owner);
-            taskWindows.Add(output);
-            UpdateButtons();
+            }
+            if (dialog.CatalogLoading != null && !dialog.CatalogLoading.IsCompleted)
+            {
+                loadingCatalogs++;
+                try { await dialog.CatalogLoading; }
+                finally
+                {
+                    loadingCatalogs--;
+                    if (exitAfterRefresh && !refreshing && loadingCatalogs == 0)
+                        Close();
+                }
+            }
         }
     }
 
@@ -479,8 +619,7 @@ internal sealed class AccountWindow : Window
             return;
 
         string project = Directory.Exists(workspace) ? workspace : null;
-        bool enrolling = row.Profile.DirectoryPath != null &&
-            !File.Exists(Path.Combine(row.Profile.DirectoryPath, "codex-home", "auth.json"));
+        bool enrolling = row.Profile.DirectoryPath != null && !NativeAccountSwitch.HasSavedLogin(row.Profile);
         launching = true;
         UpdateButtons();
         statusText.Text = (enrolling ? "正在打开 " : "正在切换到 ") + row.Name + "…";
@@ -496,9 +635,7 @@ internal sealed class AccountWindow : Window
             });
             if (!enrolling)
             {
-                string activeId = NativeAccountSwitch.ActiveProfileId();
-                foreach (AccountRow item in rows)
-                    item.SetActive(activeId);
+                UpdateActiveProfile();
             }
             statusText.Text = enrolling ? "请在新窗口完成一次登录。" : "已载入 " + row.Name + " 的登录，正在打开原 Codex。";
         }
@@ -532,6 +669,9 @@ internal sealed class AccountWindow : Window
         MessageBox.Show(this, error.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr window);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
@@ -553,6 +693,14 @@ internal sealed class AccountRow : INotifyPropertyChanged
     public string Quota { get; private set; }
     public string QuotaLabel { get { return Quota.Replace(" · ", "\n"); } }
     public int QuotaPercent { get; private set; }
+    private int threshold = 10;
+    public bool IsLow { get { return threshold > 0 && QuotaPercent >= 0 && QuotaPercent <= threshold; } }
+
+    internal void SetThreshold(int value)
+    {
+        threshold = value;
+        Changed();
+    }
     public string Reset { get; private set; }
     public string ResetLabel { get { return Reset.Replace(" · ", "\n"); } }
     public string Subscription { get; private set; }

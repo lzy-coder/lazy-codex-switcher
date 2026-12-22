@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -80,6 +81,11 @@ internal sealed class TaskOptions
 
 internal static class CodexClient
 {
+    private sealed class LoginRequiredException : InvalidOperationException
+    {
+        internal LoginRequiredException() : base("登录需要更新，请选中该账号并点击「重新登录」。") { }
+    }
+
     // The built-in OpenAI provider keeps its WebSocket setting even when the config accepts an override.
     private const string TaskProviderOptions =
         "-c model_provider=lazy_https -c model_providers.lazy_https.name=OpenAI-HTTPS " +
@@ -133,6 +139,13 @@ internal static class CodexClient
                 return usage;
             }
         }
+        catch (LoginRequiredException error)
+        {
+            usage.Status = "需重新登录";
+            usage.Summary = "请重新登录";
+            usage.Details = error.Message;
+            return usage;
+        }
         catch
         {
             usage.Summary = "查询失败，可刷新重试";
@@ -150,6 +163,24 @@ internal static class CodexClient
             if (Field(account, "type") != "chatgpt")
                 throw new InvalidOperationException("请先在所选账号的 Codex 窗口完成 ChatGPT 登录，再下发任务。");
             return AccountIdentity(account);
+        }
+    }
+
+    internal static async Task BrowserLogin(AccountProfile profile, string staging, CancellationToken cancellation)
+    {
+        using (var rpc = new AccountRpc(profile, staging, "-c model_provider=openai -c cli_auth_credentials_store=file", staging))
+        {
+            await rpc.Initialize();
+            cancellation.ThrowIfCancellationRequested();
+            var result = await rpc.Call("account/login/start", new { type = "chatgpt" });
+            string id = Field(result, "loginId");
+            Uri url;
+            if (string.IsNullOrEmpty(id) || !Uri.TryCreate(Field(result, "authUrl"), UriKind.Absolute, out url) ||
+                url.Scheme != Uri.UriSchemeHttps || !url.IsDefaultPort || url.Host != "auth.openai.com")
+                throw new InvalidOperationException("Codex 没有返回可用的官方登录地址。");
+            cancellation.ThrowIfCancellationRequested();
+            using (Process browser = Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })) { }
+            await rpc.WaitForLogin(id, cancellation);
         }
     }
 
@@ -415,10 +446,40 @@ internal static class CodexClient
             server.BeginErrorReadLine();
         }
 
+        internal async Task Initialize()
+        {
+            await Call("initialize", new { clientInfo = new { name = "local_account_switcher", version = "0.2.0" } });
+            await server.StandardInput.WriteLineAsync("{\"method\":\"initialized\"}");
+        }
+
+        internal async Task WaitForLogin(string id, CancellationToken cancellation)
+        {
+            var deadline = Task.Delay(TimeSpan.FromMinutes(5), cancellation);
+            while (true)
+            {
+                var read = server.StandardOutput.ReadLineAsync();
+                if (await Task.WhenAny(read, deadline) != read)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    throw new TimeoutException("登录超时，请重试。");
+                }
+                string line = await read;
+                if (line == null)
+                    throw new InvalidOperationException("Codex 登录进程已结束，请重试。");
+                var message = json.Deserialize<Dictionary<string, object>>(line);
+                var data = ObjectField(message, "params");
+                if (Field(message, "method") != "account/login/completed" || Field(data, "loginId") != id)
+                    continue;
+                object success;
+                if (data.TryGetValue("success", out success) && Equals(success, true))
+                    return;
+                throw new InvalidOperationException("登录没有完成，请重试。");
+            }
+        }
+
         internal async Task<Dictionary<string, object>> ReadAccount()
         {
-            await Call("initialize", new { clientInfo = new { name = "local_account_switcher", version = "1.0" } });
-            await server.StandardInput.WriteLineAsync("{\"method\":\"initialized\"}");
+            await Initialize();
             var current = await Call("account/read", new { refreshToken = false });
             return ObjectField(current, "account");
         }
@@ -443,7 +504,15 @@ internal static class CodexClient
                 if (Field(message, "id") != id.ToString(CultureInfo.InvariantCulture))
                     continue;
                 if (message.ContainsKey("error"))
+                {
+                    var error = ObjectField(message, "error");
+                    if ((method == "account/read" || method == "account/rateLimits/read") &&
+                        (Field(error, "code") == "401" || Regex.IsMatch(Field(error, "message") ?? "",
+                            @"\b(401|unauthorized|invalid_grant|(?:refresh_)?token_(expired|revoked|reused))\b",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)))
+                        throw new LoginRequiredException();
                     throw new InvalidOperationException("Codex 未能完成账号查询。");
+                }
                 return ObjectField(message, "result");
             }
         }
@@ -454,7 +523,10 @@ internal static class CodexClient
             {
                 server.StandardInput.Close();
                 if (!server.WaitForExit(700))
+                {
                     server.Kill();
+                    server.WaitForExit(2000);
+                }
             }
             catch (InvalidOperationException) { }
             finally { server.Dispose(); }

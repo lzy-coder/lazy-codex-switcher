@@ -8,6 +8,70 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
+internal static class TaskTheme
+{
+    internal static readonly Color Canvas = Color.FromArgb(16, 19, 23);
+    internal static readonly Color Panel = Color.FromArgb(27, 33, 40);
+    internal static readonly Color Text = Color.FromArgb(239, 242, 246);
+    internal static readonly Color Muted = Color.FromArgb(164, 178, 193);
+    internal static readonly Color Accent = Color.FromArgb(201, 241, 116);
+
+    internal static void Apply(Control container)
+    {
+        container.BackColor = Canvas;
+        container.ForeColor = Text;
+        foreach (Control control in container.Controls)
+        {
+            if (control is Panel)
+                Apply(control);
+            var box = control as TextBoxBase;
+            if (box != null)
+            {
+                box.BackColor = Panel;
+                box.ForeColor = Text;
+                box.BorderStyle = BorderStyle.FixedSingle;
+            }
+            var picker = control as ComboBox;
+            if (picker != null)
+            {
+                picker.FlatStyle = FlatStyle.Flat;
+                picker.BackColor = Panel;
+                picker.ForeColor = Text;
+                picker.DrawMode = DrawMode.OwnerDrawFixed;
+                picker.ItemHeight = picker.Font.Height + 7;
+                picker.DrawItem += DrawOption;
+            }
+            var button = control as Button;
+            if (button != null)
+            {
+                button.FlatStyle = FlatStyle.Flat;
+                button.FlatAppearance.BorderSize = 0;
+                button.BackColor = Accent;
+                button.ForeColor = Canvas;
+                button.Padding = new Padding(12, 4, 12, 4);
+                button.MinimumSize = new Size(92, 33);
+            }
+        }
+    }
+
+    private static void DrawOption(object sender, DrawItemEventArgs args)
+    {
+        var picker = (ComboBox)sender;
+        bool selected = (args.State & DrawItemState.Selected) != 0 &&
+            (args.State & DrawItemState.ComboBoxEdit) == 0;
+        var background = selected ? Color.FromArgb(51, 65, 77) : Panel;
+        using (var fill = new SolidBrush(background))
+            args.Graphics.FillRectangle(fill, args.Bounds);
+        if (args.Index < 0 || args.Index >= picker.Items.Count)
+            return;
+        var inset = Rectangle.Inflate(args.Bounds, -5, 0);
+        TextRenderer.DrawText(args.Graphics, picker.GetItemText(picker.Items[args.Index]),
+            picker.Font, inset, picker.Enabled ? Text : Muted, TextFormatFlags.VerticalCenter |
+            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        args.DrawFocusRectangle();
+    }
+}
+
 internal sealed class TaskDialog : Form
 {
     private static readonly TaskOption Inherit = new TaskOption(null, "使用 Codex 设置");
@@ -19,6 +83,7 @@ internal sealed class TaskDialog : Form
     private readonly TaskPromptBox prompt = new TaskPromptBox();
     private readonly ToolTip optionHelp = new ToolTip();
     private TaskModel defaultModel;
+    internal Task CatalogLoading { get; private set; }
 
     internal string Project { get { return project.Text; } }
     internal string Prompt { get { return prompt.Text; } }
@@ -34,9 +99,9 @@ internal sealed class TaskDialog : Form
         Icon = Program.AppIcon;
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Microsoft YaHei UI", 10);
-        ClientSize = new Size(620, 460);
-        MinimumSize = new Size(560, 435);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 2, RowCount = 9 };
+        ClientSize = new Size(660, 490);
+        MinimumSize = new Size(560, 455);
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 2, RowCount = 9 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         for (int row = 0; row < 7; row++)
@@ -64,13 +129,15 @@ internal sealed class TaskDialog : Form
         layout.SetColumnSpan(models, 2);
         modelStatus.Text = "正在读取所选账号的模型…";
         modelStatus.AutoSize = true;
-        modelStatus.ForeColor = SystemColors.GrayText;
+        modelStatus.ForeColor = TaskTheme.Muted;
         layout.Controls.Add(modelStatus, 0, 4);
         layout.SetColumnSpan(modelStatus, 2);
 
         var settings = new TableLayoutPanel { ColumnCount = 2, RowCount = 2, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 8, 0, 0) };
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        settings.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        settings.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         settings.Controls.Add(new Label { Text = "推理强度", AutoSize = true }, 0, 0);
         settings.Controls.Add(reasoningEfforts, 0, 1);
         settings.Controls.Add(new Label { Text = "速度模式", AutoSize = true }, 1, 0);
@@ -96,13 +163,16 @@ internal sealed class TaskDialog : Form
                 DialogResult = DialogResult.OK;
         };
         var shortcutHint = new Label { Text = "Enter 发送 · Shift+Enter 换行", AutoSize = true, Anchor = AnchorStyles.Left };
-        shortcutHint.ForeColor = SystemColors.GrayText;
+        shortcutHint.ForeColor = TaskTheme.Muted;
         layout.Controls.Add(shortcutHint, 0, 8);
         layout.Controls.Add(submit, 1, 8);
+        TaskTheme.Apply(this);
+        settings.MinimumSize = new Size(0, Font.Height + reasoningEfforts.Height + 14);
         Shown += async (sender, args) =>
         {
             prompt.Focus();
-            await LoadModels(profile, workspace, identity);
+            CatalogLoading = LoadModels(profile, workspace, identity);
+            await CatalogLoading;
         };
     }
 
@@ -147,11 +217,11 @@ internal sealed class TaskDialog : Form
         }
         catch
         {
-            if (!IsDisposed && !Disposing)
+            if (!IsDisposed && !Disposing && Visible)
                 modelStatus.Text = "暂时无法读取模型列表，任务可使用 Codex 默认设置。";
             return;
         }
-        if (IsDisposed || Disposing)
+        if (IsDisposed || Disposing || !Visible)
             return;
 
         defaultModel = catalog.DefaultModel;
@@ -217,6 +287,11 @@ internal sealed class TaskWindow : Form
 {
     private const string ShortcutHint = "Enter 发送 · Shift+Enter 换行";
     private readonly TextBox output = new TextBox();
+    private readonly RichTextBox chat = new RichTextBox
+    {
+        Dock = DockStyle.Fill, ReadOnly = true, DetectUrls = false,
+        ScrollBars = RichTextBoxScrollBars.Vertical, AccessibleName = "对话记录"
+    };
     private readonly TaskPromptBox input = new TaskPromptBox { AccessibleName = "继续对话" };
     private readonly Button send = new Button { Text = "发送", AutoSize = true, Enabled = false };
     private readonly Label status = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
@@ -243,30 +318,56 @@ internal sealed class TaskWindow : Form
         Icon = Program.AppIcon;
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Microsoft YaHei UI", 10);
-        ClientSize = new Size(740, 550);
-        MinimumSize = new Size(520, 360);
+        ClientSize = new Size(800, 610);
+        MinimumSize = new Size(560, 410);
         output.Multiline = true;
         output.ReadOnly = true;
         output.ScrollBars = ScrollBars.Vertical;
         output.Dock = DockStyle.Fill;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 4 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 5 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(output, 0, 0);
-        layout.SetColumnSpan(output, 2);
-        layout.Controls.Add(new Label { Text = "继续对话", AutoSize = true, Margin = new Padding(3, 8, 3, 0) }, 0, 1);
-        layout.Controls.Add(input, 0, 2);
+        var info = new Label
+        {
+            Text = profile.Name + "    /    " + options.Model.DisplayName + "    ·    " +
+                options.ReasoningEffort.DisplayName + "    ·    " + options.SpeedMode.DisplayName,
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false
+        };
+        var toggle = new Button { Text = "运行日志", AutoSize = true, Margin = new Padding(3, 0, 3, 10) };
+        layout.Controls.Add(info, 0, 0);
+        layout.Controls.Add(toggle, 1, 0);
+        var transcript = new Panel { Dock = DockStyle.Fill };
+        transcript.Controls.Add(chat);
+        transcript.Controls.Add(output);
+        output.Visible = false;
+        toggle.Click += (sender, args) =>
+        {
+            output.Visible = !output.Visible;
+            chat.Visible = !output.Visible;
+            toggle.Text = output.Visible ? "返回对话" : "运行日志";
+        };
+        layout.Controls.Add(transcript, 0, 1);
+        layout.SetColumnSpan(transcript, 2);
+        layout.Controls.Add(new Label { Text = "继续对话", AutoSize = true, Margin = new Padding(3, 12, 3, 4) }, 0, 2);
+        layout.Controls.Add(input, 0, 3);
         layout.SetColumnSpan(input, 2);
         status.Text = ShortcutHint;
-        status.ForeColor = SystemColors.GrayText;
-        layout.Controls.Add(status, 0, 3);
-        layout.Controls.Add(send, 1, 3);
+        status.ForeColor = TaskTheme.Muted;
+        layout.Controls.Add(status, 0, 4);
+        layout.Controls.Add(send, 1, 4);
         Controls.Add(layout);
+        TaskTheme.Apply(this);
+        toggle.BackColor = TaskTheme.Panel;
+        toggle.ForeColor = TaskTheme.Text;
+        chat.BorderStyle = BorderStyle.None;
+        transcript.Padding = new Padding(14, 12, 10, 10);
+        transcript.BackColor = TaskTheme.Panel;
 
         input.TextChanged += (sender, args) => UpdateSend();
         input.SubmitRequested += (sender, args) => send.PerformClick();
@@ -289,6 +390,21 @@ internal sealed class TaskWindow : Form
         send.Enabled = !running && !sessionUnavailable && !string.IsNullOrWhiteSpace(input.Text);
     }
 
+    private void AppendMessage(string speaker, string message, Color color)
+    {
+        if (chat.TextLength > 250000)
+        {
+            chat.Select(0, 50000);
+            chat.SelectedText = "";
+        }
+        chat.Select(chat.TextLength, 0);
+        chat.SelectionColor = color;
+        chat.AppendText(speaker + Environment.NewLine);
+        chat.SelectionColor = TaskTheme.Text;
+        chat.AppendText(message.TrimEnd() + Environment.NewLine + Environment.NewLine);
+        chat.ScrollToCaret();
+    }
+
     private async Task RunTurn(string message)
     {
         if (running || sessionUnavailable || string.IsNullOrWhiteSpace(message))
@@ -296,9 +412,10 @@ internal sealed class TaskWindow : Form
 
         running = true;
         UpdateSend();
+        AppendMessage("你", message, TaskTheme.Muted);
         status.Text = "正在核对所选账号…";
         bool succeeded = false;
-        FileStream loginLease = null;
+        IDisposable loginLease = null;
         try
         {
             loginHome = loginHome ?? NativeAccountSwitch.LoginHome(profile);
@@ -331,7 +448,7 @@ internal sealed class TaskWindow : Form
             using (Process runner = Process.Start(startInfo))
             {
                 child = runner;
-                // In text mode, Codex sends the transcript to stderr and repeats the final reply on stdout.
+                // Text mode puts the complete log on stderr and the final reply on stdout.
                 runner.ErrorDataReceived += (sender, args) =>
                 {
                     string line = args.Data;
@@ -349,17 +466,23 @@ internal sealed class TaskWindow : Form
                     }
                     AppendFromWorker(line);
                 };
-                runner.BeginOutputReadLine();
+                var answer = runner.StandardOutput.ReadToEndAsync();
                 runner.BeginErrorReadLine();
                 byte[] bytes = Encoding.UTF8.GetBytes(message);
                 await runner.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
                 runner.StandardInput.Close();
                 await Task.Run(() => runner.WaitForExit());
+                string reply = await answer;
                 if (IsDisposed || cancelled)
                     return;
                 sessionId = sessionId ?? startedSession;
                 succeeded = runner.ExitCode == 0;
                 sessionUnavailable = succeeded && !sessionId.HasValue;
+                if (!string.IsNullOrWhiteSpace(reply))
+                    AppendMessage("Codex", reply, TaskTheme.Accent);
+                if (!succeeded || string.IsNullOrWhiteSpace(reply))
+                    AppendMessage("任务提示", succeeded ? "本轮未返回文字，请查看运行日志。" :
+                        "本轮未完成，退出码 " + runner.ExitCode + "。请查看运行日志。", Color.LightSalmon);
                 output.AppendText(Environment.NewLine +
                     (succeeded ? "本轮完成。" : "本轮结束，退出码 " + runner.ExitCode + "。") + Environment.NewLine);
             }
@@ -367,14 +490,30 @@ internal sealed class TaskWindow : Form
         catch (Exception error)
         {
             if (!IsDisposed && !cancelled)
+            {
+                AppendMessage("任务提示", error.Message, Color.LightSalmon);
                 output.AppendText(Environment.NewLine + error.Message);
+            }
         }
         finally
         {
-            if (loginLease != null)
-                loginLease.Dispose();
+            try
+            {
+                if (loginLease != null)
+                    loginLease.Dispose();
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed && !cancelled)
+                {
+                    AppendMessage("登录缓存", error.Message, Color.LightSalmon);
+                    output.AppendText(Environment.NewLine + error.Message + Environment.NewLine);
+                }
+            }
             child = null;
             running = false;
+            if (cancelled && !IsDisposed)
+                Close();
             if (!IsDisposed && !cancelled)
             {
                 if (!succeeded && string.IsNullOrEmpty(input.Text))
@@ -406,6 +545,11 @@ internal sealed class TaskWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs args)
     {
+        if (running && cancelled)
+        {
+            args.Cancel = true;
+            return;
+        }
         if (child != null && !child.HasExited)
         {
             if (MessageBox.Show(this, "任务仍在运行。结束该任务并关闭窗口？", Text,
@@ -414,10 +558,23 @@ internal sealed class TaskWindow : Form
                 args.Cancel = true;
                 return;
             }
-            try { child.Kill(); }
+            try { if (child != null && !child.HasExited) child.Kill(); }
             catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                args.Cancel = true;
+                status.Text = "无法结束任务，请稍后重试。";
+                return;
+            }
         }
         cancelled = true;
+        if (running)
+        {
+            args.Cancel = true;
+            input.Enabled = false;
+            status.Text = "正在关闭任务并清理登录缓存…";
+            return;
+        }
         base.OnFormClosing(args);
     }
 }

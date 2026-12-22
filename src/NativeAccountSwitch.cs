@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-internal static class NativeAccountSwitch
+internal static partial class NativeAccountSwitch
 {
     internal static readonly string MainHome = ResolveMainHome();
     private static readonly string SavedDefault = Path.Combine(SharedWorkspace.SettingsDirectory, "original-account");
@@ -21,7 +21,7 @@ internal static class NativeAccountSwitch
     {
         string saved = SavedHome(profile);
         Cache native = Cache.Load(MainHome);
-        if (profile.DirectoryPath == null && !File.Exists(CachePath(saved)))
+        if (profile.DirectoryPath == null && !HasCache(saved))
             return native == null || ActiveProfileId() == profile.Id ? MainHome : saved;
 
         Cache slot = Cache.Load(saved);
@@ -35,7 +35,7 @@ internal static class NativeAccountSwitch
 
     // Keep a login stable from the account check through the end of each CLI operation.
     // A shared file handle works across switcher instances and across async continuations.
-    internal static FileStream UseLogin(AccountProfile profile, string loginHome)
+    internal static IDisposable UseLogin(AccountProfile profile, string loginHome)
     {
         return WithAccountLock(() =>
         {
@@ -43,7 +43,9 @@ internal static class NativeAccountSwitch
                 throw new InvalidOperationException("该账号已被移除，请重新打开切换器。");
             if (!string.Equals(loginHome, LoginHome(profile), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("此对话使用的登录位置已变化。请先切回对话开始时的账号。");
-            return OpenUsageFile(loginHome, FileShare.ReadWrite);
+            if (!IsMain(loginHome))
+                CheckSlot(profile);
+            return new LoginLease(loginHome);
         }, 2000);
     }
 
@@ -77,7 +79,7 @@ internal static class NativeAccountSwitch
             Cache saved = Cache.Load(SavedHome(profile));
             return saved != null && saved.Identity == native.Identity;
         }).Select(profile => profile.Id).FirstOrDefault();
-        if (match == null && !File.Exists(CachePath(SavedDefault)) &&
+        if (match == null && !HasCache(SavedDefault) &&
             profiles.Any(profile => profile.Id == "default") && !IsDetached(native))
             return "default";
         return match;
@@ -91,7 +93,7 @@ internal static class NativeAccountSwitch
                 throw new InvalidOperationException("该账号已被移除。");
             string home = SavedHome(selected);
             RequireIdle(home);
-            if (File.Exists(CachePath(home)))
+            if (HasCache(home))
                 throw new InvalidOperationException("该账号已完成登录，请重新选择账号。");
             DesktopLaunch.Open(selected.DirectoryPath, project);
         });
@@ -101,7 +103,10 @@ internal static class NativeAccountSwitch
     {
         WithAccountLock(() =>
         {
-            var saved = AccountProfile.Load().ToDictionary(profile => profile.Id, SavedHome);
+            var profiles = AccountProfile.Load().ToList();
+            foreach (var profile in profiles)
+                CheckSlot(profile);
+            var saved = profiles.ToDictionary(profile => profile.Id, SavedHome);
             string targetHome;
             if (!saved.TryGetValue(selected.Id, out targetHome))
                 throw new InvalidOperationException("该账号已被移除。");
@@ -137,24 +142,14 @@ internal static class NativeAccountSwitch
             var profile = AccountProfile.Load().FirstOrDefault(item => item.Id == selected.Id);
             if (profile == null)
                 throw new InvalidOperationException("该账号已被移除。");
-            if (profile.DirectoryPath != null && (File.GetAttributes(profile.DirectoryPath) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidOperationException("这个账号的目录是链接，无法安全移除。");
             string saved = SavedHome(profile);
             RequireIdle(saved);
-            bool usesMainHome = string.Equals(saved, MainHome.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
-            if (Directory.Exists(saved) && (File.GetAttributes(saved) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidOperationException("这个账号的登录目录是链接，无法安全移除。");
-
-            if (profile.DirectoryPath != null)
-            {
-                string isolated = Path.Combine(profile.DirectoryPath, "electron");
-                if (Directory.Exists(isolated) && DesktopProcesses(isolated).Length > 0)
-                    throw new InvalidOperationException("请先在这个账号的独立 Codex 窗口按 Ctrl+Q 完全退出，再移除账号。");
-            }
+            CheckSlot(profile);
+            CheckIndependentWindow(profile);
 
             Cache native = Cache.Load(MainHome);
             Cache slot = Cache.Load(saved);
-            bool isCurrent = native != null && (usesMainHome || ActiveProfileId() == profile.Id);
+            bool isCurrent = native != null && ActiveProfileId() == profile.Id;
             if (isCurrent)
             {
                 RequireIdle(MainHome);
@@ -166,8 +161,11 @@ internal static class NativeAccountSwitch
                     Cache.RemoveMatchingRecovery(RecoveryFile, slot.Identity);
                 if (isCurrent)
                     SharedWorkspace.SaveSetting(DetachedLogin, IdentityDigest(native.Identity));
-                if (!usesMainHome && Directory.Exists(saved))
+                if (Directory.Exists(saved))
+                {
                     File.Delete(CachePath(saved));
+                    File.Delete(ProtectedPath(saved));
+                }
             });
         });
     }
@@ -215,10 +213,10 @@ internal static class NativeAccountSwitch
             bool wasDetached = IsDetached(native);
             string original;
             if (matches.Length == 1)
-                native.Save(matches[0]);
+                native.SaveSlot(matches[0]);
             else if (matches.Length == 0 && !wasDetached && saved.TryGetValue("default", out original) &&
-                !File.Exists(CachePath(original)))
-                native.Save(original);
+                !HasCache(original))
+                native.SaveSlot(original);
             else if (matches.Length != 0 || !wasDetached)
                 throw new InvalidOperationException("目前 Codex 的登录身份无法匹配到唯一槽位，请核对账号列表。");
 
@@ -411,7 +409,7 @@ internal static class NativeAccountSwitch
         return false;
     }
 
-    private sealed class Cache
+    private sealed partial class Cache
     {
         internal string Identity;
         private string text;
@@ -421,10 +419,15 @@ internal static class NativeAccountSwitch
             try
             {
                 string path = CachePath(root);
-                return File.Exists(path) ? Parse(File.ReadAllText(path)) : null;
+                if (File.Exists(path))
+                    return Parse(File.ReadAllText(path));
+                if (!IsMain(root) && File.Exists(ProtectedPath(root)))
+                    return ReadProtected(root);
+                return null;
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
+            catch (CryptographicException) { return null; }
         }
 
         private static Cache Parse(string value)

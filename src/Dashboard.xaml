@@ -105,6 +105,7 @@
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
+                <DataTrigger Binding="{Binding IsLow}" Value="True"><Setter Property="Foreground" Value="#FFB873"/></DataTrigger>
                 <DataTrigger Binding="{Binding QuotaPercent}" Value="-1"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
             </Style.Triggers>
         </Style>
@@ -120,6 +121,7 @@
 
         <DockPanel LastChildFill="True" Margin="0,0,0,19">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="SettingsButton" Content="配额设置" Margin="0,0,9,0"/>
                 <Button x:Name="RefreshButton" Content="刷新全部配额" Margin="0,0,9,0"/>
                 <Button x:Name="AddButton" Content="添加账号"/>
             </StackPanel>
@@ -194,8 +196,18 @@
                                     <TextBlock Grid.Column="2" Text="{Binding ResetLabel}" Style="{StaticResource Cell}" ToolTip="{Binding Reset}"
                                                FontSize="12" TextWrapping="Wrap" MaxHeight="36"/>
                                     <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="13,0,11,0">
-                                        <TextBlock Text="{Binding QuotaLabel}" ToolTip="{Binding Quota}" Foreground="{StaticResource Text}"
-                                                   TextWrapping="Wrap" MaxHeight="33" FontSize="12"/>
+                                        <TextBlock Text="{Binding QuotaLabel}" ToolTip="{Binding Quota}" TextWrapping="Wrap" MaxHeight="33" FontSize="12">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsLow}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FFB873"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                         <ProgressBar Value="{Binding QuotaPercent}" Margin="0,5,0,0" ToolTip="剩余最少的配额周期"/>
                                     </StackPanel>
                                     <TextBlock Grid.Column="4" Text="{Binding Subscription}" Style="{StaticResource Cell}" ToolTip="{Binding Subscription}"
@@ -214,7 +226,10 @@
                         <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <StackPanel>
-                        <TextBlock Text="所选账号" Style="{StaticResource MutedText}" FontSize="12"/>
+                        <DockPanel>
+                            <Button x:Name="ReloginButton" DockPanel.Dock="Right" Content="重新登录" Padding="9,3" MinHeight="26" FontSize="12"/>
+                            <TextBlock Text="所选账号" Style="{StaticResource MutedText}" FontSize="12"/>
+                        </DockPanel>
                         <TextBlock x:Name="SelectedName" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,4" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="SelectedIdentity" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" FontSize="12"/>
                         <Border Height="1" Background="{StaticResource Divider}" Margin="0,15,0,13"/>
@@ -247,6 +262,7 @@
         <DockPanel Grid.Row="3" Margin="1,11,0,0">
             <Button x:Name="BillingButton" DockPanel.Dock="Right" Content="账单帮助" MinHeight="27" Padding="9,4"
                     Margin="10,0,0,0" FontSize="11"/>
+            <Button x:Name="ProtectButton" DockPanel.Dock="Right" Content="加密备用登录" MinHeight="27" Padding="9,4" FontSize="11"/>
             <TextBlock x:Name="StatusText" Style="{StaticResource MutedText}" TextWrapping="Wrap" FontSize="12"/>
         </DockPanel>
     </Grid>

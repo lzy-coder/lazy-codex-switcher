@@ -20,6 +20,6 @@ if errorlevel 1 exit /b 1
     "/reference:%wpf%\PresentationFramework.dll" "/resource:%source%\Dashboard.xaml,LazyCodexSwitcher.Dashboard.xaml" ^
     /reference:System.Management.dll /reference:System.Security.dll "/out:%output%\LazyCodexSwitcher.exe" ^
     "%source%\AccountWindow.cs" "%source%\CodexAccounts.cs" "%source%\CodexClient.cs" "%source%\NativeAccountSwitch.cs" ^
-    "%source%\SubscriptionDate.cs" "%source%\TaskWindow.cs"
+    "%source%\SubscriptionDate.cs" "%source%\TaskWindow.cs" "%source%\QuotaMonitor.cs" "%source%\LoginProtection.cs"
 if errorlevel 1 exit /b 1
 echo Built "%output%\LazyCodexSwitcher.exe"

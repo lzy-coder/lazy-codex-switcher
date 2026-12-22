@@ -20,3 +20,5 @@ original-account-removed
 detached-login.sha256
 *.lock
 workspace.txt
+quota-settings.json
+login-staging/

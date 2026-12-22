@@ -8,6 +8,10 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyProduct("Lazy Codex Switcher")]
+
 internal static class Program
 {
     internal const string DisplayName = "懒人版 Codex 切换器";
