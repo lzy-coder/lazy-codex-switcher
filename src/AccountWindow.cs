@@ -34,6 +34,9 @@ internal sealed class AccountWindow : Window
     private readonly TextBlock statusText;
     private readonly ObservableCollection<AccountRow> rows = new ObservableCollection<AccountRow>();
     private readonly List<TaskWindow> taskWindows = new List<TaskWindow>();
+    private readonly WinForms.NotifyIcon trayIcon;
+    private WindowState restoreState = WindowState.Normal;
+    private bool closed;
     private string workspace;
     private bool launching;
     private bool refreshing;
@@ -118,6 +121,37 @@ internal sealed class AccountWindow : Window
         removeButton.Click += (sender, args) => RemoveSelected();
         Find<Button>("WorkspaceButton").Click += (sender, args) => PickWorkspace();
         Find<Button>("BillingButton").Click += (sender, args) => OpenBillingHelp();
+        var trayMenu = new WinForms.ContextMenuStrip();
+        trayMenu.Items.Add("打开切换器", null, (sender, args) => RestoreWindow());
+        trayMenu.Items.Add(new WinForms.ToolStripSeparator());
+        trayMenu.Items.Add("退出切换器", null, (sender, args) => Close());
+        trayIcon = new WinForms.NotifyIcon
+        {
+            Icon = Program.AppIcon,
+            Text = Program.DisplayName,
+            ContextMenuStrip = trayMenu
+        };
+        trayIcon.MouseClick += (sender, args) =>
+        {
+            if (args.Button == WinForms.MouseButtons.Left)
+                RestoreWindow();
+        };
+        StateChanged += (sender, args) =>
+        {
+            if (WindowState != WindowState.Minimized)
+            {
+                restoreState = WindowState;
+                return;
+            }
+            trayIcon.Visible = true;
+            Hide();
+        };
+        Closed += (sender, args) =>
+        {
+            closed = true;
+            trayIcon.Dispose();
+            trayMenu.Dispose();
+        };
         Closing += (sender, args) =>
         {
             if (launching)
@@ -130,7 +164,21 @@ internal sealed class AccountWindow : Window
                 args.Cancel = true;
                 statusText.Text = "请先关闭任务窗口，再退出切换器。";
             }
+            if (args.Cancel && trayIcon.Visible)
+                Dispatcher.BeginInvoke(new Action(RestoreWindow));
         };
+    }
+
+    internal void RestoreWindow()
+    {
+        if (closed || Dispatcher.HasShutdownStarted)
+            return;
+        if (!IsVisible)
+            Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = restoreState;
+        trayIcon.Visible = false;
+        Activate();
     }
 
     private T Find<T>(string name) where T : FrameworkElement
@@ -469,12 +517,18 @@ internal sealed class AccountWindow : Window
     private bool ConfirmEnding(string description)
     {
         return (bool)Dispatcher.Invoke(new Func<bool>(() =>
-            MessageBox.Show(this, description + "没有完全退出。结束这个进程可能中断正在运行的任务。是否结束它并继续换号？",
-                Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes));
+        {
+            if (trayIcon.Visible)
+                RestoreWindow();
+            return MessageBox.Show(this, description + "没有完全退出。结束这个进程可能中断正在运行的任务。是否结束它并继续换号？",
+                Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        }));
     }
 
     private void ShowError(Exception error)
     {
+        if (trayIcon.Visible)
+            RestoreWindow();
         MessageBox.Show(this, error.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
     }
 

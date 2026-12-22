@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -29,7 +30,23 @@ internal static class Program
             var application = new System.Windows.Application();
             // The WPF message loop must preprocess keyboard input for modeless task windows.
             System.Windows.Forms.Integration.WindowsFormsHost.EnableWindowsFormsInterop();
-            return application.Run(new AccountWindow());
+            // Opening the desktop shortcut again should restore the existing tray window.
+            bool first;
+            using (var showWindow = new EventWaitHandle(false, EventResetMode.AutoReset,
+                @"Local\LazyCodexSwitcher.ShowWindow", out first))
+            {
+                if (!first)
+                {
+                    showWindow.Set();
+                    return 0;
+                }
+
+                var window = new AccountWindow();
+                var listener = ThreadPool.RegisterWaitForSingleObject(showWindow, (state, timedOut) =>
+                    window.Dispatcher.BeginInvoke(new Action(window.RestoreWindow)), null, Timeout.Infinite, false);
+                try { return application.Run(window); }
+                finally { listener.Unregister(null); }
+            }
         }
         catch (Exception error)
         {

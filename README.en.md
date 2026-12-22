@@ -24,6 +24,7 @@ This is a personal Windows preview for the Microsoft Store edition of Codex Desk
 3. Double-click an account or select it and click **切换并重开 Codex** (Switch and reopen Codex). Finish any active work first. If Codex stays in the background, use **File → Quit** or `Ctrl+Q`. The switcher only force-closes the instance after your confirmation.
 4. Click **刷新全部配额** (Refresh all quotas) to view remaining usage, reset times, and any available subscription dates.
 5. In the **下发任务** (Send task) prompt box, press Enter to send or Shift+Enter to insert a line break. After Codex replies, send a follow-up in the same window to continue with the same conversation context.
+6. Minimize the main window to send it to the system tray. Click the double-arrow icon or open the desktop shortcut again to restore the window. Windows may put the icon under **Show hidden icons**. Right-click it to exit the switcher.
 
 ## Credentials and compatibility
 
